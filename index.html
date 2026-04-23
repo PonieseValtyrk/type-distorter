@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Type Distorter v1.1</title>
+    <link rel="stylesheet" href="css/style.css">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paper.js/0.12.17/paper-full.min.js"></script>
+    <script src="https://opentype.js.org/dist/opentype.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.js"></script>
+    <script src="src/lib/paperjs-offset.min.js"></script>
+  </head>
+
+  <body>
+    <input type="file" id="file-input" accept=".svg" />
+    <input type="file" id="font-input" accept=".ttf,.otf,.woff,.woff2" />
+    <input type="file" id="font-input-2" accept=".ttf,.otf,.woff,.woff2" />
+
+    <canvas id="canvas" resize></canvas>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>

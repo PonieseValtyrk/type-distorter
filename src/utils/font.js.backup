@@ -1,0 +1,372 @@
+import { store } from '../state/store.js';
+import { groups, requestDraw } from '../render/renderer.js';
+
+export function loadFont(url) {
+  store.appState.fontName = "Loading...";
+  window.dispatchEvent(new CustomEvent('font-loading'));
+
+  fetch(url)
+    .then(response => response.arrayBuffer())
+    .then(buffer => {
+      try {
+        const font = opentype.parse(buffer);
+        store.appState.fontObject = font;
+        store.appState.fontName = "Roboto (Default)";
+        window.dispatchEvent(new CustomEvent('font-loaded'));
+        updateTextAsPath();
+      } catch (err) {
+        console.error("Error parsing font:", err);
+        store.appState.fontName = "System Default";
+      }
+    })
+    .catch(err => {
+      console.error("Error loading font:", err);
+      store.appState.fontName = "System Default";
+    });
+}
+
+export function handleFontFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (ev) {
+    try {
+      store.appState.fontObject = opentype.parse(ev.target.result);
+      store.appState.fontName = file.name;
+      window.dispatchEvent(new CustomEvent('font-loaded'));
+      updateTextAsPath();
+    } catch (err) {
+      console.error(err);
+      alert("无法解析字体文件");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+export function handleFontFile2(file) {
+  console.log("handleFontFile2 called with:", file);
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (ev) {
+    try {
+      console.log("Parsing target font...");
+      store.appState.fontObject2 = opentype.parse(ev.target.result);
+      store.appState.fontName2 = file.name;
+      console.log("Target font loaded:", store.appState.fontName2);
+      window.dispatchEvent(new CustomEvent('font-loaded'));
+      updateTextAsPath();
+    } catch (err) {
+      console.error(err);
+      alert("无法解析目标字体文件");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// Helper: Convert Opentype.js commands to Paper.js Path/CompoundPath
+function createPaperPathFromCommands(commands, xOffset, yOffset, fontSize) {
+  const compoundPath = new paper.CompoundPath();
+  compoundPath.fillColor = 'black';
+  compoundPath.strokeWidth = 0;
+
+  let currentPath = null;
+
+  for (let i = 0; i < commands.length; i += 1) {
+    const cmd = commands[i];
+    switch (cmd.type) {
+      case 'M': // Move To
+        if (currentPath) {
+          currentPath.closePath();
+        }
+        currentPath = new paper.Path();
+        currentPath.moveTo(new paper.Point(cmd.x, cmd.y));
+        compoundPath.addChild(currentPath);
+        break;
+      case 'L': // Line To
+        if (currentPath) currentPath.lineTo(new paper.Point(cmd.x, cmd.y));
+        break;
+      case 'C': // Cubic Bezier
+        if (currentPath) {
+          currentPath.cubicCurveTo(
+            new paper.Point(cmd.x1, cmd.y1),
+            new paper.Point(cmd.x2, cmd.y2),
+            new paper.Point(cmd.x, cmd.y)
+          );
+        }
+        break;
+      case 'Q': // Quadratic Bezier
+        if (currentPath) {
+          currentPath.quadraticCurveTo(
+            new paper.Point(cmd.x1, cmd.y1),
+            new paper.Point(cmd.x, cmd.y)
+          );
+        }
+        break;
+      case 'Z': // Close
+        if (currentPath) currentPath.closePath();
+        break;
+    }
+  }
+
+  if (currentPath && !currentPath.closed) {
+    currentPath.closePath();
+  }
+
+  if (compoundPath.children.length === 0) return null;
+  return compoundPath;
+}
+
+
+export function updateTextAsPath() {
+  if (store.appState.isAnchorMode) return;
+  const text = store.appState.textString || "";
+  if (!text) return;
+  const originalGroup = groups.original;
+  if (!originalGroup) return;
+  originalGroup.removeChildren();
+
+  if (store.appState.fontObject) {
+    try {
+      console.log("Regenerating text paths. Font1:", store.appState.fontName);
+      const fontSize = store.appState.fontSize;
+      const font = store.appState.fontObject;
+      const font2 = store.appState.fontObject2;
+
+      const lines = text.split("\n");
+      const scale = fontSize / font.unitsPerEm;
+
+      // --- VARIABLE FONT SETUP ---
+      let isVariable = false;
+
+      // Debug Tables
+      if (font.tables) {
+        console.log("Font tables:", Object.keys(font.tables));
+        if (font.tables.fvar) {
+          console.log("fvar table found:", font.tables.fvar);
+        } else {
+          console.warn("fvar table MISSING in font object");
+        }
+      } else {
+        console.warn("font.tables is Undefined!");
+      }
+
+      if (!font2 && font.tables && font.tables.fvar && font.tables.fvar.axes && font.tables.fvar.axes.length > 0) {
+        isVariable = true;
+
+        // Extract axis metadata
+        const axes = font.tables.fvar.axes.map(axis => ({
+          tag: axis.tag,
+          name: axis.name?.en || axis.tag, // Use English name if available, fallback to tag
+          min: axis.minValue,
+          max: axis.maxValue,
+          default: axis.defaultValue
+        }));
+
+        // Check if axes changed (new font loaded)
+        const axesChanged = store.appState.variableFontAxes.length !== axes.length ||
+          !axes.every((axis, i) => {
+            const existing = store.appState.variableFontAxes[i];
+            return existing && existing.tag === axis.tag;
+          });
+
+        // Store in app state
+        store.appState.variableFontAxes = axes;
+
+        // Initialize currentVariation with min values (if not already set or if font changed)
+        if (Object.keys(store.appState.currentVariation).length === 0 || axesChanged) {
+          axes.forEach(axis => {
+            store.appState.currentVariation[axis.tag] = axis.min;
+          });
+        }
+
+        // Initialize targetVariation with max values (if not already set or if font changed)
+        if (Object.keys(store.appState.targetVariation).length === 0 || axesChanged) {
+          axes.forEach(axis => {
+            store.appState.targetVariation[axis.tag] = axis.max;
+          });
+        }
+
+        console.log("Variable Font Axes:", axes);
+        console.log("Current Variation:", store.appState.currentVariation);
+        console.log("Target Variation:", store.appState.targetVariation);
+
+        if (!font.variation && typeof opentype.Variation === 'function') {
+          console.log("Creating manual Variation instance");
+          try { font.variation = new opentype.Variation(font); } catch (e) { console.error("Variation init error", e); }
+        }
+
+        try {
+          if (font.variation) {
+            font.variation.set(store.appState.currentVariation);
+            console.log("Set to current variation for display");
+          } else {
+            console.warn("font.variation still missing");
+          }
+        } catch (e) { console.warn(e); }
+
+        // Only notify UI when axes changed (new font loaded)
+        if (axesChanged) {
+          console.log("Axes changed, dispatching font-axes-updated event");
+          window.dispatchEvent(new CustomEvent('font-axes-updated'));
+        }
+      } else {
+        // Clear axis data if not a variable font
+        store.appState.variableFontAxes = [];
+        store.appState.currentVariation = {};
+        store.appState.targetVariation = {};
+      }
+      // ---------------------------
+
+      const lineHeightPx = fontSize * store.appState.lineHeight;
+      let currentY = 0;
+
+      lines.forEach((line) => {
+        if (line.length === 0) {
+          currentY += lineHeightPx;
+          return;
+        }
+
+        const glyphs = [];
+        const glyphs2 = [];
+
+        // For variable fonts, glyphs must be obtained AFTER variation is set and transformed
+        for (let i = 0; i < line.length; i++) {
+          let glyph = font.charToGlyph(line[i]);
+
+          // Transform glyph for variable fonts to get correct metrics and geometry
+          if (isVariable && font.variation && font.variation.process) {
+            glyph = font.variation.process.getTransform(glyph, store.appState.currentVariation);
+          }
+
+          glyphs.push(glyph);
+          if (font2) glyphs2.push(font2.charToGlyph(line[i]));
+        }
+
+        // Calculate line width - for variable fonts, use transformed glyphs
+        let lineWidth = 0;
+        for (let i = 0; i < glyphs.length; i++) {
+          let glyph = glyphs[i];
+
+          // For variable fonts, get the transformed glyph with correct metrics
+          if (isVariable && font.variation && font.variation.process) {
+            glyph = font.variation.process.getTransform(glyph, store.appState.currentVariation);
+          }
+
+          const charWidth = glyph.advanceWidth * scale;
+
+          // Debug: Log advanceWidth for first character of first line
+          if (i === 0 && isVariable && currentY === 0) {
+            console.log(`[Layout] Char '${line[i]}'`);
+            console.log(`  - Original glyph advanceWidth:`, glyphs[i].advanceWidth);
+            console.log(`  - Transformed glyph advanceWidth:`, glyph.advanceWidth);
+            console.log(`  - Final charWidth (scaled):`, charWidth);
+            console.log(`  - Current Variation:`, JSON.stringify(store.appState.currentVariation));
+          }
+
+          lineWidth += charWidth;
+          if (i > 0) lineWidth += font.getKerningValue(glyphs[i - 1], glyph) * scale;
+          if (i < glyphs.length - 1) lineWidth += store.appState.letterSpacing;
+        }
+
+        let cursorX = 0;
+        if (store.appState.textAlign === "center") cursorX = -lineWidth / 2;
+        else if (store.appState.textAlign === "right") cursorX = -lineWidth;
+
+        for (let i = 0; i < glyphs.length; i++) {
+          let glyph = glyphs[i];
+
+          // For variable fonts, get transformed glyph with correct metrics
+          if (isVariable && font.variation && font.variation.process) {
+            glyph = font.variation.process.getTransform(glyph, store.appState.currentVariation);
+          }
+
+          if (i > 0) cursorX += font.getKerningValue(glyphs[i - 1], glyph) * scale;
+
+          // --- GENERATE Default Path (Main Display) ---
+          const opPath = glyph.getPath(cursorX, currentY, fontSize, {}, font);
+          const item = createPaperPathFromCommands(opPath.commands);
+
+          if (item) {
+            item.fillColor = "black";
+            item.strokeWidth = 0;
+            item.data = item.data || {};
+            item.data.originalStyle = { fillColor: item.fillColor, strokeColor: null };
+
+            // --- INTERPOLATION RANGE LOGIC ---
+            let itemMin = null;
+            let itemMax = null;
+
+            if (font2 && glyphs2[i]) {
+              // Two-font interpolation mode
+              const glyph2 = glyphs2[i];
+              const opPath2 = glyph2.getPath(cursorX, currentY, fontSize);
+              itemMax = createPaperPathFromCommands(opPath2.commands);
+
+            } else if (isVariable) {
+              // Variable font: Generate target variation for interpolation
+              // Note: Main display path is already at current variation
+              try {
+                if (font.variation) {
+                  // Generate target variation path
+                  font.variation.set(store.appState.targetVariation);
+                  const glyphMax = font.charToGlyph(line[i]);
+                  const opPathMax = glyphMax.getPath(cursorX, currentY, fontSize, {}, font);
+                  itemMax = createPaperPathFromCommands(opPathMax.commands);
+
+                  // DEBUG: Check geometry differences between current and target
+                  if (i === 0 && item && opPathMax.commands.length > 0) {
+                    const opPathCurrent = glyph.getPath(cursorX, currentY, fontSize, {}, font);
+                    let diff = 0;
+                    for (let k = 0; k < Math.min(opPathCurrent.commands.length, 5); k++) {
+                      if (opPathCurrent.commands[k].x !== opPathMax.commands[k].x ||
+                        opPathCurrent.commands[k].y !== opPathMax.commands[k].y) diff++;
+                    }
+                    if (diff === 0) {
+                      console.warn("[Debug] Current/Target geometry IDENTICAL!");
+                    } else {
+                      console.log("[Debug] Current/Target geometry differs.", diff, "points.");
+                    }
+                  }
+
+                  // Restore to current variation for next iteration
+                  font.variation.set(store.appState.currentVariation);
+                }
+              } catch (e) {
+                console.error("Error generating variation paths:", e);
+                try { font.variation.set(store.appState.currentVariation); } catch (ex) { }
+              }
+            }
+
+
+            // Attach max variation (target)
+            if (itemMax) {
+              itemMax.visible = false;
+              originalGroup.addChild(itemMax);
+              item.data.target = itemMax;
+
+              if (item instanceof paper.CompoundPath && itemMax instanceof paper.CompoundPath) {
+                const len = Math.min(item.children.length, itemMax.children.length);
+                for (let k = 0; k < len; k++) {
+                  item.children[k].data = item.children[k].data || {};
+                  item.children[k].data.target = itemMax.children[k];
+                }
+              }
+            }
+
+            originalGroup.addChild(item);
+          }
+
+          // Advance cursor - glyph is already transformed for variable fonts
+          cursorX += glyph.advanceWidth * scale + store.appState.letterSpacing;
+        }
+        currentY += lineHeightPx;
+      });
+
+      requestDraw();
+    } catch (err) {
+      console.error(err);
+    }
+  } else {
+    // Fallback logic
+    console.log("No font object, using fallback text");
+  }
+}

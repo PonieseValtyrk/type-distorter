@@ -1,0 +1,27 @@
+body,
+html {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #ffffff;
+  font-family: "Segoe UI", sans-serif;
+  user-select: none;
+  touch-action: none;
+}
+canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+#file-input,
+#font-input {
+  display: none;
+}
+.tp-dfwv {
+  z-index: 1000 !important;
+  width: 400px !important;
+  --tp-blade-value-width: 200px;
+}

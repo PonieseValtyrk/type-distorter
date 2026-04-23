@@ -1,0 +1,14 @@
+export * from "./degTrig";
+export * from "./tolerantMath";
+export * from "./stats";
+export declare function lerp(a: number, b: number, t: number): number;
+export declare function rlerp(a: number, b: number, n: number): number;
+export declare function clamp(value: number, min: number, max: number): number;
+export declare function wrap(value: number, min: number, max: number): number;
+export declare function map(value: number, inMin: number, inMax: number, outMin: number, outMax: number): number;
+export declare function random(min: number, max: number, method?: "ROUND" | "FLOOR" | "CEIL" | null): number;
+export declare function positiveModulo(value: number, whole: number): number;
+export declare function sum(...n: number[]): number;
+export declare function ceilRegardlessSign(value: number): number;
+export declare function floorRegardlessSign(value: number): number;
+export declare function roundRegardlessSign(value: number): number;
